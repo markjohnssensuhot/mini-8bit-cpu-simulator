@@ -94,9 +94,12 @@ class CPUSimulatorGUI:
         self.run_timer_id = None
         self.run_delay_ms = tk.IntVar(value=DEFAULT_DELAY_MS)
         self.loaded_source = ""
+        self.last_failed_source = None
         self.error_line = None
         self.log_count = 0
         self.register_cards = {}
+        self._rendered_memory = [0] * MEMORY_SIZE
+        self._rendered_changed_mem = None
 
         self._setup_window_and_styles()
         self._build_ui()
@@ -155,7 +158,10 @@ class CPUSimulatorGUI:
         base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         icon_path = os.path.join(base_dir, APP_ICON_FILE)
         if os.path.exists(icon_path):
-            self.root.iconbitmap(icon_path)
+            try:
+                self.root.iconbitmap(icon_path)
+            except tk.TclError:
+                pass
 
     # ==============================
     # LAYOUT BUILDERS
@@ -210,13 +216,17 @@ class CPUSimulatorGUI:
                  font=("Segoe UI", 8, "bold")).pack(anchor="e")
         self.status_badge = tk.Label(right, text=f"● {STATUS_READY}",
                                      bg=STATUS_COLORS[STATUS_READY], fg="#ffffff",
-                                     font=("Segoe UI", 10, "bold"), padx=14, pady=4, width=12)
+                                     font=("Segoe UI", 10, "bold"), padx=14, pady=4, width=15)
         self.status_badge.pack(anchor="e", pady=(2, 0))
 
     def _build_editor_panel(self, parent):
         """LEFT: Line-numbered Program Editor, execution buttons, and run delay slider."""
         outer, body = self._make_panel(parent, "PROGRAM EDITOR", "Assembly (; for comments)")
         outer.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+
+        self.editor_status_label = tk.Label(body, text="Status: Loaded", bg=BG_PANEL,
+                                            fg="#4ade80", font=("Segoe UI", 8, "bold"), anchor="w")
+        self.editor_status_label.pack(fill="x", pady=(0, 4))
 
         # Line-numbered editor area
         ed_box = tk.Frame(body, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -242,9 +252,10 @@ class CPUSimulatorGUI:
         self.editor.tag_configure("exec_line", background=HL_EXEC_LINE)
         self.editor.tag_configure("error_line", background=HL_ERROR_LINE)
 
-        self.editor.bind("<KeyRelease>", self._sync_line_numbers)
+        self.editor.bind("<KeyRelease>", self._on_editor_key)
         self.editor.bind("<ButtonRelease-1>", self._sync_line_numbers)
         self.editor.bind("<MouseWheel>", self._on_editor_wheel)
+        self.line_numbers.bind("<MouseWheel>", self._on_editor_wheel)
 
         # Execution controls
         row1 = tk.Frame(body, bg=BG_PANEL)
@@ -409,10 +420,28 @@ class CPUSimulatorGUI:
         self.line_numbers.yview_moveto(first)
 
     def _on_editor_wheel(self, event):
-        delta = int(-1 * (event.delta / 120))
-        self.editor.yview_scroll(delta, "units")
-        self.line_numbers.yview_scroll(delta, "units")
+        """Scroll editor and line numbers smoothly (supports Windows precision touchpads)."""
+        if event.delta == 0:
+            return "break"
+        steps = int(-event.delta / 120)
+        if steps == 0:
+            steps = -1 if event.delta > 0 else 1
+        self.editor.yview_scroll(steps, "units")
+        self.line_numbers.yview_scroll(steps, "units")
         return "break"
+
+    def _is_editor_modified(self):
+        """Return True when the editor text differs from the currently loaded program."""
+        return self.editor.get("1.0", "end-1c") != self.loaded_source
+
+    def _on_editor_key(self, _event=None):
+        """Sync line numbers, clear stale error highlights, and update button/status cues."""
+        self._sync_line_numbers()
+        if self.error_line is not None and self._is_editor_modified():
+            self.error_line = None
+            self.editor.tag_remove("error_line", "1.0", "end")
+        self._update_editor_status()
+        self._update_button_states()
 
     def _sync_line_numbers(self, _event=None):
         total = int(self.editor.index("end-1c").split(".")[0])
@@ -447,14 +476,18 @@ class CPUSimulatorGUI:
             self.cpu.load_program(source)
             self.is_program_valid = True
             self.loaded_source = source
+            self.last_failed_source = None
             self._clear_log_box()
             self.refresh_ui()
             return True
 
         except InstructionError as error:
             self.is_program_valid = False
+            self.last_failed_source = source
             self.error_line = error.line_number
             self.cpu.status = STATUS_ERROR
+            self.cpu.execution_log = []
+            self._clear_log_box()
             self.cpu.execution_log.append(f"[ERROR] {error}")
             self.cpu.execution_log.append(f"CPU STATUS: {STATUS_ERROR}.")
             self.refresh_ui()
@@ -462,37 +495,64 @@ class CPUSimulatorGUI:
                 messagebox.showerror("Invalid Program", str(error))
             return False
 
-    def on_step(self):
+    def _sync_before_execute(self, show_popup=True, prompt_mid_run=True):
+        """
+        Ensure editor changes are validated and loaded before STEP or RUN.
+        - Before start (PC == 0) or after HALT/ERROR: auto-validates & reloads.
+        - Mid-run (PC > 0): asks to reload from PC = 0 instead of running stale code.
+        """
+        if not self._is_editor_modified():
+            return self.is_program_valid
+
+        if self.cpu.pc == 0 or self.cpu.status in (STATUS_HALTED, STATUS_ERROR) or not self.cpu.program:
+            return self.on_load_program(show_popup=show_popup)
+
+        if prompt_mid_run:
+            reload_now = messagebox.askyesno(
+                "Program Modified",
+                "The program was edited while paused mid-run.\n"
+                "Reload the modified program and restart from PC = 0?",
+            )
+            if reload_now:
+                return self.on_load_program(show_popup=show_popup)
+        return False
+
+    def on_step(self, show_popup=True, prompt_mid_run=True):
         """
         STEP button:
-            1. Execute ONE instruction with self.cpu.step().
-            2. Update all GUI panels with self.refresh_ui().
+            1. Sync editor changes if modified.
+            2. Execute ONE instruction with self.cpu.step().
+            3. Halt cleanly if PC reached the end of a non-HALT program.
+            4. Update all GUI panels with self.refresh_ui().
         """
         if self.is_running:
             return
-        if self.cpu.pc == 0 and self.editor.get("1.0", "end-1c") != self.loaded_source:
-            if not self.on_load_program(show_popup=True):
-                return
+        if not self._sync_before_execute(show_popup=show_popup, prompt_mid_run=prompt_mid_run):
+            return
+        if self.cpu.status in (STATUS_HALTED, STATUS_ERROR):
+            return
 
-        self.cpu.step()
+        executed = self.cpu.step()
+        if executed and self.cpu.status == STATUS_READY and self.cpu.pc >= len(self.cpu.program):
+            self.cpu.halt_at_program_end()
+
         self.refresh_ui()
-        if self.cpu.status == STATUS_ERROR and self.cpu.last_error:
+        if self.cpu.status == STATUS_ERROR and self.cpu.last_error and show_popup:
             messagebox.showerror("Execution Error", self.cpu.last_error)
 
-    def on_run(self):
+    def on_run(self, show_popup=True, prompt_mid_run=True):
         """Start continuous non-blocking execution using Tkinter's root.after()."""
         if self.is_running:
             return
-        if self.cpu.pc == 0 and self.editor.get("1.0", "end-1c") != self.loaded_source:
-            if not self.on_load_program(show_popup=True):
-                return
+        if not self._sync_before_execute(show_popup=show_popup, prompt_mid_run=prompt_mid_run):
+            return
         if not self.is_program_valid or self.cpu.status in (STATUS_HALTED, STATUS_ERROR):
             return
 
         self.is_running = True
         self.cpu.status = STATUS_RUNNING
         self.refresh_ui()
-        self._run_next_step()
+        self.run_timer_id = self.root.after(self.run_delay_ms.get(), self._run_next_step)
 
     def _run_next_step(self):
         """
@@ -531,7 +591,9 @@ class CPUSimulatorGUI:
         """
         self._stop_timer()
         self.error_line = None
+        self.last_failed_source = None
         self.cpu.reset()
+        self.is_program_valid = bool(self.cpu.program)
         self._clear_log_box()
         self.cpu.execution_log.append(f"[SYSTEM] CPU reset. STATUS: {STATUS_READY}.")
         self.refresh_ui()
@@ -547,6 +609,7 @@ class CPUSimulatorGUI:
         self._sync_line_numbers()
         self.is_program_valid = False
         self.loaded_source = ""
+        self.last_failed_source = None
         self.error_line = None
         self.cpu.program = []
         self.cpu.reset()
@@ -565,14 +628,21 @@ class CPUSimulatorGUI:
         """Synchronize every GUI widget with the current CPU state."""
         # 1. Status badge
         status = self.cpu.status
-        self.status_badge.configure(text=f"● {status}",
-                                    bg=STATUS_COLORS.get(status, "#475569"))
+        if status == STATUS_READY and not self.cpu.program:
+            self.status_badge.configure(text="● READY (EMPTY)", bg="#475569")
+        else:
+            self.status_badge.configure(text=f"● {status}",
+                                        bg=STATUS_COLORS.get(status, "#475569"))
 
         # 2. Program Counter & Next / Last Executed instructions
         self.pc_label.configure(text=f"{self.cpu.pc:02d}")
         next_entry = self.cpu.get_next_instruction()
-        if status == STATUS_HALTED:
+        if status == STATUS_ERROR:
+            self.next_instr_label.configure(text="None (Fix Program Error)", fg="#f87171")
+        elif status == STATUS_HALTED:
             self.next_instr_label.configure(text="None (CPU Halted)", fg="#fbbf24")
+        elif not self.cpu.program:
+            self.next_instr_label.configure(text="None (No Program Loaded)", fg=TEXT_MUTED)
         elif next_entry:
             self.next_instr_label.configure(
                 text=f"[{self.cpu.pc:02d}] {next_entry['raw_text']}", fg=TEXT_ACCENT
@@ -603,10 +673,18 @@ class CPUSimulatorGUI:
             bin_lbl.configure(text=f"Binary:  {to_8bit_binary(val)}", bg=bg,
                               fg="#bbf7d0" if changed else TEXT_MUTED)
 
-        # 4. 256-byte memory table (auto-scrolls on STORE)
+        # 4. 256-byte memory table (updates only changed rows; auto-scrolls on STORE)
         changed_mem = self.cpu.last_changed_memory
+        prev_changed = self._rendered_changed_mem
         for addr in range(MEMORY_SIZE):
             val = self.cpu.memory[addr]
+            needs_update = (
+                val != self._rendered_memory[addr]
+                or addr == changed_mem
+                or addr == prev_changed
+            )
+            if not needs_update:
+                continue
             if addr == changed_mem:
                 tag = "changed"
             elif val != 0:
@@ -616,6 +694,8 @@ class CPUSimulatorGUI:
             self.memory_tree.item(str(addr),
                                   values=(f"{addr:03d}", str(val), to_8bit_binary(val)),
                                   tags=(tag,))
+            self._rendered_memory[addr] = val
+        self._rendered_changed_mem = changed_mem
         if changed_mem is not None:
             self.memory_tree.see(str(changed_mem))
 
@@ -626,7 +706,7 @@ class CPUSimulatorGUI:
         if self.error_line is not None:
             self.editor.tag_add("error_line", f"{self.error_line}.0", f"{self.error_line}.end+1c")
             self.editor.see(f"{self.error_line}.0")
-        elif self.editor.get("1.0", "end-1c") == self.loaded_source:
+        elif not self._is_editor_modified() and status != STATUS_ERROR:
             if self.cpu.last_executed_line is not None:
                 ln = self.cpu.last_executed_line
                 self.editor.tag_add("exec_line", f"{ln}.0", f"{ln}.end+1c")
@@ -635,14 +715,39 @@ class CPUSimulatorGUI:
                 self.editor.tag_add("next_line", f"{ln}.0", f"{ln}.end+1c")
                 self.editor.see(f"{ln}.0")
 
-        # 6. Execution log
+        # 6. Execution log, editor status strip, and button states
         self._append_new_logs()
+        self._update_editor_status()
+        self._update_button_states()
 
-        # 7. Button enable/disable states
-        can_run = (
-            not self.is_running
-            and self.is_program_valid
-            and status not in (STATUS_HALTED, STATUS_ERROR)
+    def _update_editor_status(self):
+        """Show whether the editor is Loaded, Modified, Empty, or has a Validation Error."""
+        raw_text = self.editor.get("1.0", "end-1c")
+        if self.cpu.status == STATUS_ERROR and raw_text == self.last_failed_source:
+            self.editor_status_label.configure(text="Status: Validation Error", fg="#f87171")
+        elif not raw_text.strip():
+            self.editor_status_label.configure(text="Status: Empty", fg=TEXT_MUTED)
+        elif self._is_editor_modified():
+            self.editor_status_label.configure(
+                text="Status: Modified (click LOAD PROGRAM, STEP, or RUN)", fg="#fbbf24"
+            )
+        else:
+            self.editor_status_label.configure(text="Status: Loaded", fg="#4ade80")
+
+    def _update_button_states(self):
+        """Enable or disable execution buttons according to CPU and editor state."""
+        status = self.cpu.status
+        raw_text = self.editor.get("1.0", "end-1c")
+        is_same_failed_code = (status == STATUS_ERROR and raw_text == self.last_failed_source)
+        edited_reloadable = (
+            bool(raw_text.strip())
+            and self._is_editor_modified()
+            and not is_same_failed_code
+        )
+
+        can_run = not self.is_running and (
+            (self.is_program_valid and status not in (STATUS_HALTED, STATUS_ERROR))
+            or edited_reloadable
         )
         state = "normal" if can_run else "disabled"
         self.run_btn.configure(state=state)
@@ -678,7 +783,7 @@ class CPUSimulatorGUI:
     def _get_log_tag(self, line):
         if "[ERROR]" in line or "STATUS: ERROR" in line:
             return "error"
-        if "STATUS: HALTED" in line or "End of program" in line:
+        if "STATUS: HALTED" in line or "End of program" in line or "[BLOCKED]" in line:
             return "halt"
         if "FETCH:" in line:
             return "fetch"

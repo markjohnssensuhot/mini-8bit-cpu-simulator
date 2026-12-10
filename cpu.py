@@ -373,6 +373,7 @@ class CPU:
             self.status = STATUS_ERROR
             self.last_error = "No program loaded."
             self.execution_log.append(f"[ERROR] {self.last_error}")
+            self.execution_log.append(f"CPU STATUS: {STATUS_ERROR}.")
             return False
 
         while self.status != STATUS_HALTED and self.status != STATUS_ERROR:

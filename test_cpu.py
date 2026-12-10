@@ -6,6 +6,7 @@ Run anytime (especially during live debugging) to pinpoint which file/method bro
     python test_cpu.py
 """
 
+import tkinter as tk
 import unittest
 
 from cpu import (
@@ -15,9 +16,11 @@ from cpu import (
     STATUS_ERROR,
     STATUS_HALTED,
     STATUS_READY,
+    STATUS_RUNNING,
     to_8bit_binary,
 )
 from instruction_parser import InstructionError, InstructionParser
+from main import CPUSimulatorGUI
 
 
 class TestMini8BitCPU(unittest.TestCase):
@@ -258,9 +261,10 @@ class TestMini8BitCPU(unittest.TestCase):
         """Reject missing/excess operands, bad numbers, and out-of-range immediates."""
         bad_cases = [
             "LOAD R1", "LOAD R1, 10, 20", "LOAD R1, 256", "LOAD R1, -1",
-            "LOAD R1, abc", "LOAD R1, 12.5", "LOAD R1, ", "LOAD, R1, 10",
-            "ADD R1, R2", "SUB R1, R2, R3, R0", "STORE R1, -5", "HALT 1",
-            "   ; only comment   ",
+            "LOAD R1, +10", "LOAD R1, -0", "LOAD R1, abc", "LOAD R1, 12.5",
+            "LOAD R1, \u00b2", "LOAD R1, \u0661", "LOAD R1, ", "LOAD, R1, 10",
+            "ADD R1, R2", "SUB R1, R2, R3, R0", "STORE R1, -5",
+            "STORE R1, +5", "HALT 1", "   ; only comment   ",
         ]
         for bad_prog in bad_cases:
             with self.subTest(program=bad_prog):
@@ -307,12 +311,160 @@ class TestMini8BitCPU(unittest.TestCase):
         self.assertFalse(self.cpu.step())
         self.assertEqual(self.cpu.status, STATUS_ERROR)
 
+    def test_boundary_values_and_self_aliasing(self):
+        """Verify 0/255 boundaries for LOAD & STORE and self-aliasing ADD/SUB."""
+        self.cpu.load_program(
+            "LOAD R0, 0\n"
+            "LOAD R3, 255\n"
+            "STORE R0, 0\n"
+            "STORE R3, 255\n"
+            "LOAD R1, 150\n"
+            "ADD R1, R1, R1\n"
+            "SUB R1, R1, R1\n"
+            "HALT"
+        )
+        self.cpu.run()
+        self.assertEqual(self.cpu.registers["R0"], 0)
+        self.assertEqual(self.cpu.registers["R3"], 255)
+        self.assertEqual(self.cpu.memory[0], 0)
+        self.assertEqual(self.cpu.memory[255], 255)
+        self.assertEqual(self.cpu.registers["R1"], 0)
+        self.assertEqual(self.cpu.status, STATUS_HALTED)
+
+    def test_run_without_program_logs_error_status(self):
+        """Calling cpu.run() with no program must set STATUS_ERROR and log it."""
+        self.assertFalse(self.cpu.run())
+        self.assertEqual(self.cpu.status, STATUS_ERROR)
+        self.assertIn("CPU STATUS: ERROR.", self.cpu.execution_log)
+
     def test_binary_conversion_helper(self):
         """Verify 8-bit zero-padded binary formatting."""
         self.assertEqual(to_8bit_binary(0), "00000000")
         self.assertEqual(to_8bit_binary(10), "00001010")
         self.assertEqual(to_8bit_binary(15), "00001111")
         self.assertEqual(to_8bit_binary(255), "11111111")
+
+
+class TestCPUSimulatorGUI(unittest.TestCase):
+    """Regression tests for GUI state transitions, controls, and scrolling."""
+
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tkinter display unavailable: {exc}")
+        self.root.withdraw()
+        self.app = CPUSimulatorGUI(self.root)
+        self.root.update()
+
+    def tearDown(self):
+        if hasattr(self, "root") and self.root.winfo_exists():
+            self.app._stop_timer()
+            self.root.destroy()
+
+    def _set_editor(self, text):
+        self.app.editor.delete("1.0", "end")
+        self.app.editor.insert("1.0", text)
+        self.app._on_editor_key()
+        self.root.update()
+
+    def test_gui_step_non_halt_program_halts_cleanly(self):
+        """STEP on a program without HALT should finish in HALTED just like RUN."""
+        self._set_editor("LOAD R0, 5")
+        self.assertTrue(self.app.on_load_program(show_popup=False))
+        self.app.on_step(show_popup=False)
+        self.root.update()
+        self.assertEqual(self.app.cpu.registers["R0"], 5)
+        self.assertEqual(self.app.cpu.status, STATUS_HALTED)
+        self.assertEqual(str(self.app.step_btn.cget("state")), "disabled")
+
+    def test_gui_failed_load_clears_stale_metadata_and_resets_cleanly(self):
+        """Failed load hides stale next instruction, avoids duplicate logs, and RESET recovers."""
+        self._set_editor("LOAD R9, 10")
+        self.assertFalse(self.app.on_load_program(show_popup=False))
+        self.assertFalse(self.app.on_load_program(show_popup=False))
+        self.root.update()
+
+        self.assertEqual(self.app.cpu.status, STATUS_ERROR)
+        self.assertEqual(self.app.next_instr_label.cget("text"), "None (Fix Program Error)")
+        self.assertEqual(str(self.app.run_btn.cget("state")), "disabled")
+        # Repeated failed loads must not accumulate duplicate error logs
+        error_lines = [ln for ln in self.app.cpu.execution_log if ln.startswith("[ERROR]")]
+        self.assertEqual(len(error_lines), 1)
+
+        # RESET restores READY and re-enables RUN/STEP
+        self.app.on_reset()
+        self.root.update()
+        self.assertEqual(self.app.cpu.status, STATUS_READY)
+        self.assertEqual(str(self.app.run_btn.cget("state")), "normal")
+        self.assertEqual(str(self.app.step_btn.cget("state")), "normal")
+
+    def test_gui_editing_after_halt_or_error_reenables_controls(self):
+        """Editing the buffer after HALT or ERROR re-enables RUN/STEP and reloads on click."""
+        # Run default program to HALT via STEP
+        for _ in range(5):
+            self.app.on_step(show_popup=False)
+        self.root.update()
+        self.assertEqual(self.app.cpu.status, STATUS_HALTED)
+        self.assertEqual(str(self.app.step_btn.cget("state")), "disabled")
+
+        # Edit editor -> buttons re-enable and editor status shows Modified
+        self._set_editor("LOAD R2, 88\nHALT")
+        self.assertIn("Modified", self.app.editor_status_label.cget("text"))
+        self.assertEqual(str(self.app.step_btn.cget("state")), "normal")
+
+        # Clicking STEP auto-loads and executes the new program
+        self.app.on_step(show_popup=False)
+        self.root.update()
+        self.assertEqual(self.app.cpu.registers["R2"], 88)
+        self.assertEqual(self.app.cpu.pc, 1)
+
+    def test_gui_mid_run_edit_not_silently_ignored(self):
+        """Editing when PC > 0 must not silently execute stale old instructions."""
+        self.app.on_step(show_popup=False)  # PC = 1
+        self._set_editor("LOAD R1, 10\nLOAD R2, 5\nSUB R3, R1, R2\nHALT")
+        # Without mid-run reload confirmation, STEP refuses to execute stale code
+        self.app.on_step(show_popup=False, prompt_mid_run=False)
+        self.assertEqual(self.app.cpu.pc, 1)
+        self.assertEqual(self.app.cpu.registers["R2"], 0)
+
+    def test_gui_clear_editor_shows_empty_ready_state(self):
+        """CLEAR EDITOR shows muted READY (EMPTY) badge and No Program Loaded caption."""
+        self.app.editor.delete("1.0", "end")
+        self.app.on_clear_editor()
+        self.root.update()
+        self.assertEqual(self.app.status_badge.cget("text"), "● READY (EMPTY)")
+        self.assertEqual(self.app.next_instr_label.cget("text"), "None (No Program Loaded)")
+        self.assertEqual(str(self.app.run_btn.cget("state")), "disabled")
+
+    def test_gui_run_schedules_first_step_asynchronously(self):
+        """RUN must schedule Step 1 via root.after() instead of executing synchronously."""
+        self.app.run_delay_ms.set(100)
+        self.app.on_run(show_popup=False)
+        # Immediately after on_run(), CPU is RUNNING and PC is still 0 (first step queued)
+        self.assertTrue(self.app.is_running)
+        self.assertEqual(self.app.cpu.status, STATUS_RUNNING)
+        self.assertEqual(self.app.cpu.pc, 0)
+
+        while self.app.is_running:
+            self.root.update()
+        self.assertEqual(self.app.cpu.status, STATUS_HALTED)
+        self.assertEqual(self.app.cpu.registers["R3"], 15)
+        self.assertEqual(self.app.cpu.memory[10], 15)
+
+    def test_gui_precision_touchpad_fractional_scroll_works(self):
+        """Fractional Windows precision touchpad deltas (e.g. -60) must still scroll."""
+        self._set_editor("\n".join(f"LOAD R0, {i}" for i in range(40)))
+        self.root.update()
+        before = self.app.editor.yview()[0]
+
+        class DummyEvent:
+            delta = -60  # Precision touchpad scroll down (< 120)
+
+        self.app._on_editor_wheel(DummyEvent())
+        self.root.update()
+        after = self.app.editor.yview()[0]
+        self.assertGreater(after, before)
 
 
 if __name__ == "__main__":

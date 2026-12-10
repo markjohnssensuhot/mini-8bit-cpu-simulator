@@ -89,15 +89,14 @@ class InstructionParser:
         Returns int value, or raises InstructionError.
         """
         text = token.strip()
-        if text.startswith("+") or text.startswith("-"):
-            digits = text[1:]
-        else:
-            digits = text
+        is_negative = text.startswith("-")
+        digits = text[1:] if is_negative else text
 
-        if not digits or not digits.isdigit():
+        # Reject non-ASCII digits, '+' prefixes, '-0', floats, and non-numeric strings
+        if not digits or not (digits.isascii() and digits.isdigit()) or (is_negative and int(digits) == 0):
             raise InstructionError(
                 f"Invalid numeric format '{text}' for {label}.\n"
-                f"Expected an integer from {min_val} to {max_val}.",
+                f"Expected an unsigned integer from {min_val} to {max_val}.",
                 line_number,
             )
 

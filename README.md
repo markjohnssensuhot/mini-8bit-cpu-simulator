@@ -21,24 +21,23 @@ An educational desktop application built with Python 3 and Tkinter (`ttk`) that 
 - **Python 3.8+** (standard Windows installer from [python.org](https://www.python.org/downloads/) includes Tkinter by default).
 
 ### How to Run the Simulator
-1. Open **Command Prompt** or **PowerShell** inside the `mini_8bit_cpu_simulator` directory.
+1. Open **Command Prompt** or **PowerShell** inside the project folder (e.g., `mini_8bit_cpu_simulator` or your cloned/extracted repository directory).
 2. Run:
    ```bash
    python main.py
    ```
 
-### How to Run Automated Unit Tests
+### How to Run Automated Unit & GUI Tests
 ```bash
 python -m unittest test_cpu.py -v
 ```
 
-### Standalone Windows Executable (`.exe`)
-A standalone executable is built at `dist/Mini8BitCPUSimulator.exe` (no Python installation required to run it on Windows).
-
-To rebuild the `.exe` after editing the source code:
+### Building the Standalone Windows Executable (`.exe`)
+Build artifacts (`dist/`, `build/`, `*.spec`) are excluded from version control via `.gitignore`. To build a standalone Windows executable locally (requires PyInstaller: `pip install pyinstaller`):
 ```bash
 python -m PyInstaller --onefile --windowed --clean --icon=app_icon.ico --add-data "app_icon.ico;." --name Mini8BitCPUSimulator main.py
 ```
+The compiled executable will be created at `dist/Mini8BitCPUSimulator.exe` and can run on Windows without a Python installation.
 
 ---
 
@@ -49,8 +48,10 @@ python -m PyInstaller --onefile --windowed --clean --icon=app_icon.ico --add-dat
 | `main.py` | Entry point and dark-themed Tkinter/`ttk` GUI (`CPUSimulatorGUI`). |
 | `cpu.py` | Core 8-bit CPU engine (`CPU`), registers, 256-byte memory, PC, Fetch–Decode–Execute cycle, and instruction handlers. |
 | `instruction_parser.py` | Assembly syntax parsing, operand validation, comment stripping, and line-numbered `InstructionError` reporting (`InstructionParser`). |
-| `test_cpu.py` | Automated `unittest` suite covering all 10 required test scenarios plus safety edge cases. |
+| `app_icon.ico` | Custom multi-resolution `8bit CPU` icon used by the Tkinter window and PyInstaller `.exe`. |
+| `test_cpu.py` | Automated `unittest` suite covering all 10 required CPU scenarios, edge cases, and GUI state-machine regression tests. |
 | `README.md` | Documentation, instruction reference, architecture overview, and walkthrough. |
+| `.gitignore` | Excludes Python caches, virtual environments, and PyInstaller build outputs (`dist/`, `build/`, `*.spec`). |
 
 ---
 
