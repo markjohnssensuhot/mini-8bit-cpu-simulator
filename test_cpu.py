@@ -466,6 +466,24 @@ class TestCPUSimulatorGUI(unittest.TestCase):
         after = self.app.editor.yview()[0]
         self.assertGreater(after, before)
 
+    def test_gui_controls_and_registers_not_clipped_at_min_size(self):
+        """All 5 buttons, delay slider, and register binary labels must fit at 960x640."""
+        self.root.deiconify()
+        self.root.geometry("960x640")
+        self.root.update_idletasks()
+        self.root.update()
+
+        win_y0 = self.root.winfo_rooty()
+        win_h = self.root.winfo_height()
+        for widget in (
+            self.app.run_btn, self.app.step_btn, self.app.reset_btn,
+            self.app.load_btn, self.app.clear_btn, self.app.delay_label,
+            self.app.register_cards["R3"][3], self.app.log_box,
+        ):
+            bottom = (widget.winfo_rooty() - win_y0) + widget.winfo_height()
+            self.assertGreater(widget.winfo_height(), 5)
+            self.assertLessEqual(bottom, win_h)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

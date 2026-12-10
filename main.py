@@ -114,11 +114,15 @@ class CPUSimulatorGUI:
     # ==============================
 
     def _setup_window_and_styles(self):
-        """Configure main window geometry, icon, and dark ttk styles."""
+        """Configure responsive window geometry, icon, and dark ttk styles."""
         self.root.title(APP_TITLE)
         self._set_window_icon()
-        self.root.geometry("1240x740")
-        self.root.minsize(1020, 640)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        win_w = min(1240, max(980, screen_w - 60))
+        win_h = min(740, max(640, screen_h - 80))
+        self.root.geometry(f"{win_w}x{win_h}")
+        self.root.minsize(960, 640)
         self.root.configure(bg=BG_MAIN)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -200,13 +204,13 @@ class CPUSimulatorGUI:
     def _build_header(self):
         """TOP: Title, subtitle, and color-coded CPU status badge."""
         bar = tk.Frame(self.root, bg=BG_GUTTER, highlightbackground=BORDER,
-                       highlightthickness=1, padx=16, pady=10)
-        bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 6))
+                       highlightthickness=1, padx=16, pady=8)
+        bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
 
         left = tk.Frame(bar, bg=BG_GUTTER)
         left.pack(side="left")
         tk.Label(left, text=APP_TITLE, bg=BG_GUTTER, fg=TEXT_LIGHT,
-                 font=("Segoe UI", 16, "bold")).pack(anchor="w")
+                 font=("Segoe UI", 15, "bold")).pack(anchor="w")
         tk.Label(left, text=APP_SUBTITLE, bg=BG_GUTTER, fg=TEXT_MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w")
 
@@ -223,28 +227,30 @@ class CPUSimulatorGUI:
         """LEFT: Line-numbered Program Editor, execution buttons, and run delay slider."""
         outer, body = self._make_panel(parent, "PROGRAM EDITOR", "Assembly (; for comments)")
         outer.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)  # Only the editor area stretches vertically
 
         self.editor_status_label = tk.Label(body, text="Status: Loaded", bg=BG_PANEL,
                                             fg="#4ade80", font=("Segoe UI", 8, "bold"), anchor="w")
-        self.editor_status_label.pack(fill="x", pady=(0, 4))
+        self.editor_status_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
 
-        # Line-numbered editor area
+        # Line-numbered editor area (explicit compact height prevents clipping controls)
         ed_box = tk.Frame(body, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
-        ed_box.pack(fill="both", expand=True)
+        ed_box.grid(row=1, column=0, sticky="nsew")
 
         self.ed_scroll = ttk.Scrollbar(ed_box, orient="vertical",
                                        style="Dark.Vertical.TScrollbar",
                                        command=self._on_editor_scroll)
         self.ed_scroll.pack(side="right", fill="y")
 
-        self.line_numbers = tk.Text(ed_box, width=4, padx=6, pady=6, border=0, takefocus=0,
+        self.line_numbers = tk.Text(ed_box, width=4, height=6, padx=6, pady=6, border=0, takefocus=0,
                                     bg=BG_GUTTER, fg="#64748b", font=("Consolas", 10),
                                     state="disabled", wrap="none")
         self.line_numbers.pack(side="left", fill="y")
 
-        self.editor = tk.Text(ed_box, padx=8, pady=6, border=0, bg=BG_CARD, fg=TEXT_LIGHT,
+        self.editor = tk.Text(ed_box, height=6, padx=8, pady=6, border=0, bg=BG_CARD, fg=TEXT_LIGHT,
                               insertbackground=TEXT_ACCENT, selectbackground="#1d4ed8",
-                              font=("Consolas", 10), undo=True, wrap="none", height=12,
+                              font=("Consolas", 10), undo=True, wrap="none",
                               yscrollcommand=self._on_editor_yview)
         self.editor.pack(side="left", fill="both", expand=True)
 
@@ -257,9 +263,9 @@ class CPUSimulatorGUI:
         self.editor.bind("<MouseWheel>", self._on_editor_wheel)
         self.line_numbers.bind("<MouseWheel>", self._on_editor_wheel)
 
-        # Execution controls
+        # Execution controls (fixed rows below editor so they are never clipped)
         row1 = tk.Frame(body, bg=BG_PANEL)
-        row1.pack(fill="x", pady=(10, 6))
+        row1.grid(row=2, column=0, sticky="ew", pady=(8, 5))
         for col in range(3):
             row1.columnconfigure(col, weight=1)
 
@@ -271,7 +277,7 @@ class CPUSimulatorGUI:
         self.reset_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
 
         row2 = tk.Frame(body, bg=BG_PANEL)
-        row2.pack(fill="x", pady=(0, 8))
+        row2.grid(row=3, column=0, sticky="ew", pady=(0, 6))
         row2.columnconfigure(0, weight=1)
         row2.columnconfigure(1, weight=1)
 
@@ -282,7 +288,7 @@ class CPUSimulatorGUI:
 
         # Run speed delay slider
         speed_row = tk.Frame(body, bg=BG_PANEL)
-        speed_row.pack(fill="x")
+        speed_row.grid(row=4, column=0, sticky="ew")
         self.delay_label = tk.Label(speed_row, text=f"Run Delay: {DEFAULT_DELAY_MS} ms",
                                     bg=BG_PANEL, fg=TEXT_MUTED, font=("Segoe UI", 8), width=17, anchor="w")
         self.delay_label.pack(side="left")
@@ -305,12 +311,12 @@ class CPUSimulatorGUI:
         pc_row.pack(fill="x")
 
         pc_tile = tk.Frame(pc_row, bg=BG_CARD, highlightbackground="#0284c7",
-                           highlightthickness=1, padx=14, pady=8)
+                           highlightthickness=1, padx=14, pady=6)
         pc_tile.pack(side="left", padx=(0, 10), fill="y")
         tk.Label(pc_tile, text="PC (NEXT)", bg=BG_CARD, fg=TEXT_ACCENT,
                  font=("Segoe UI", 8, "bold")).pack()
         self.pc_label = tk.Label(pc_tile, text="00", bg=BG_CARD, fg=TEXT_LIGHT,
-                                 font=("Consolas", 22, "bold"))
+                                 font=("Consolas", 20, "bold"))
         self.pc_label.pack()
 
         info = tk.Frame(pc_row, bg=BG_PANEL)
@@ -319,13 +325,13 @@ class CPUSimulatorGUI:
         tk.Label(info, text="Next Instruction to Execute:", bg=BG_PANEL,
                  fg=TEXT_MUTED, font=("Segoe UI", 8)).pack(anchor="w")
         self.next_instr_label = tk.Label(info, text="[00] ---", bg=BG_CARD, fg=TEXT_ACCENT,
-                                         font=("Consolas", 10, "bold"), anchor="w", padx=8, pady=4)
-        self.next_instr_label.pack(fill="x", pady=(1, 6))
+                                         font=("Consolas", 10, "bold"), anchor="w", padx=8, pady=3)
+        self.next_instr_label.pack(fill="x", pady=(1, 4))
 
         tk.Label(info, text="Last Executed Instruction:", bg=BG_PANEL,
                  fg=TEXT_MUTED, font=("Segoe UI", 8)).pack(anchor="w")
         self.last_instr_label = tk.Label(info, text="None", bg=BG_CARD, fg="#4ade80",
-                                         font=("Consolas", 10), anchor="w", padx=8, pady=4)
+                                         font=("Consolas", 10), anchor="w", padx=8, pady=3)
         self.last_instr_label.pack(fill="x")
 
         # 4 General-Purpose Registers (2x2 grid)
@@ -340,17 +346,17 @@ class CPUSimulatorGUI:
 
         for idx, reg_name in enumerate(REGISTER_NAMES):
             card = tk.Frame(grid, bg=BG_CARD, highlightbackground=BORDER,
-                            highlightthickness=2, padx=12, pady=10)
-            card.grid(row=idx // 2, column=idx % 2, sticky="nsew", padx=5, pady=5)
+                            highlightthickness=2, padx=10, pady=6)
+            card.grid(row=idx // 2, column=idx % 2, sticky="nsew", padx=4, pady=4)
 
             name_lbl = tk.Label(card, text=reg_name, bg=BG_CARD, fg=TEXT_ACCENT,
-                                font=("Consolas", 12, "bold"), anchor="w")
+                                font=("Consolas", 11, "bold"), anchor="w")
             name_lbl.pack(fill="x")
             dec_lbl = tk.Label(card, text="Decimal: 0", bg=BG_CARD, fg=TEXT_LIGHT,
-                               font=("Consolas", 14, "bold"), anchor="w")
-            dec_lbl.pack(fill="x", pady=(8, 2))
+                               font=("Consolas", 13, "bold"), anchor="w")
+            dec_lbl.pack(fill="x", pady=(3, 1))
             bin_lbl = tk.Label(card, text="Binary:  00000000", bg=BG_CARD, fg=TEXT_MUTED,
-                               font=("Consolas", 10), anchor="w")
+                               font=("Consolas", 9), anchor="w")
             bin_lbl.pack(fill="x")
 
             self.register_cards[reg_name] = (card, name_lbl, dec_lbl, bin_lbl)
@@ -394,7 +400,7 @@ class CPUSimulatorGUI:
         scroll.pack(side="right", fill="y")
 
         self.log_box = tk.Text(body, bg=BG_CARD, fg=TEXT_LIGHT, font=("Consolas", 9),
-                               padx=10, pady=6, border=0, height=9, state="disabled",
+                               padx=10, pady=6, border=0, height=6, state="disabled",
                                wrap="word", yscrollcommand=scroll.set)
         self.log_box.pack(side="left", fill="both", expand=True)
         scroll.configure(command=self.log_box.yview)
