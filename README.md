@@ -37,7 +37,7 @@ A standalone executable is built at `dist/Mini8BitCPUSimulator.exe` (no Python i
 
 To rebuild the `.exe` after editing the source code:
 ```bash
-python -m PyInstaller --onefile --windowed --clean --name Mini8BitCPUSimulator main.py
+python -m PyInstaller --onefile --windowed --clean --icon=app_icon.ico --add-data "app_icon.ico;." --name Mini8BitCPUSimulator main.py
 ```
 
 ---

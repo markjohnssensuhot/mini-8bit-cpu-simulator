@@ -18,6 +18,8 @@ Quick Repair Map:
     - Screen updates      -> refresh_ui()       (updates status, PC, R0-R3, memory, log)
 """
 
+import os
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -40,6 +42,7 @@ from instruction_parser import InstructionError
 
 APP_TITLE = "MINI 8-BIT CPU SIMULATOR"
 APP_SUBTITLE = "Educational CPU Architecture and Instruction Execution"
+APP_ICON_FILE = "app_icon.ico"
 DEFAULT_DELAY_MS = 500
 
 BG_MAIN = "#0f172a"
@@ -108,8 +111,9 @@ class CPUSimulatorGUI:
     # ==============================
 
     def _setup_window_and_styles(self):
-        """Configure main window geometry and dark ttk styles."""
+        """Configure main window geometry, icon, and dark ttk styles."""
         self.root.title(APP_TITLE)
+        self._set_window_icon()
         self.root.geometry("1240x740")
         self.root.minsize(1020, 640)
         self.root.configure(bg=BG_MAIN)
@@ -145,6 +149,13 @@ class CPUSimulatorGUI:
                         fieldbackground=BG_CARD, rowheight=22, font=("Consolas", 10))
         style.configure("Memory.Treeview.Heading", background=BG_MAIN, foreground=TEXT_ACCENT,
                         font=("Segoe UI", 9, "bold"), relief="flat")
+
+    def _set_window_icon(self):
+        """Load the custom '8bit CPU' window icon (works in Python and PyInstaller EXE)."""
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        icon_path = os.path.join(base_dir, APP_ICON_FILE)
+        if os.path.exists(icon_path):
+            self.root.iconbitmap(icon_path)
 
     # ==============================
     # LAYOUT BUILDERS
